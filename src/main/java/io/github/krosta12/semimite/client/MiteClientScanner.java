@@ -136,7 +136,7 @@ public class MiteClientScanner {
     private void loadClass(String className, List<Class<?>> result) {
         try {
             result.add(Class.forName(className, false, Thread.currentThread().getContextClassLoader()));
-        } catch (ClassNotFoundException | NoClassDefFoundError e) {
+        } catch (ClassNotFoundException | LinkageError e) {
             // skip unloadable class
         }
     }
