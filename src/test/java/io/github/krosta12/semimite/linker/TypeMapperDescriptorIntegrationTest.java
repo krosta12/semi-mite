@@ -99,6 +99,20 @@ class TypeMapperDescriptorIntegrationTest {
     }
 
     @Test
+    void windowsTypedefAliasesMapToTheirAbiCarriers() {
+        assertEquals(ValueLayout.JAVA_BYTE, mapper.toLayout("BYTE"));
+        assertEquals(ValueLayout.JAVA_SHORT, mapper.toLayout("WORD"));
+        assertEquals(ValueLayout.JAVA_INT, mapper.toLayout("BOOL"));
+        assertEquals(ValueLayout.JAVA_INT, mapper.toLayout("DWORD"));
+        assertEquals(ValueLayout.JAVA_INT, mapper.toLayout("UINT"));
+        assertEquals(ValueLayout.JAVA_INT, mapper.toLayout("HRESULT"));
+        assertEquals(ValueLayout.ADDRESS, mapper.toLayout("HANDLE"));
+        assertEquals(ValueLayout.ADDRESS, mapper.toLayout("LPCSTR"));
+        assertEquals(Linker.nativeLinker().canonicalLayouts().get("size_t"), mapper.toLayout("SIZE_T"));
+        assertEquals(Linker.nativeLinker().canonicalLayouts().get("size_t"), mapper.toLayout("DWORD_PTR"));
+    }
+
+    @Test
     void javaToCppTypeMapsReferenceTypesToVoidPointer() {
         assertEquals("void*", mapper.javaToCppType(String.class));
         assertEquals("void*", mapper.javaToCppType(Object.class));

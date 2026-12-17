@@ -33,15 +33,16 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
  *   <li>{@code long long} works on both platforms.</li>
  * </ul>
  *
- * <p>If D1 is fixed, the Windows branch will start failing: that is the signal
- * to remove it and update chapter 16 / this test.</p>
+ * <p>{@code @CType} only changes the descriptor, not the Java carrier. On
+ * Windows use Java {@code int} with {@code @CType("long")}; for portable code
+ * use C {@code long long} with Java {@code long}. There is no implicit value
+ * conversion between the two widths.</p>
+ *
+ * <p>If an automatic value-conversion layer is added, the Windows branch will
+ * start failing: that is the signal to remove it and update chapter 16 / this
+ * test.</p>
  */
 class CppLongAbiTest {
-
-    @FunctionalInterface
-    interface LongCall {
-        long call();
-    }
 
     public interface LongClient {
         long ladd(long a, long b);

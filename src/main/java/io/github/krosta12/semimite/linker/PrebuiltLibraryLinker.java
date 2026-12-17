@@ -35,8 +35,9 @@ public class PrebuiltLibraryLinker {
     }
 
     private NativeFunctionSignature toSignature(Method method) {
-        String returnType = method.isAnnotationPresent(CType.class) ?
-                method.getAnnotation(CType.class).type() :
+        CType returnCType = method.getAnnotation(CType.class);
+        String returnType = returnCType != null ?
+                returnCType.value() :
                 typeMapper.javaToCppType(method.getReturnType());
 
         List<NativeFunctionSignature.NativeParam> params = new ArrayList<>();
@@ -44,7 +45,7 @@ public class PrebuiltLibraryLinker {
 
             CType annotationCType = param.getAnnotation(CType.class);
             String cppType = annotationCType != null ?
-                    annotationCType.type() :
+                    annotationCType.value() :
                     typeMapper.javaToCppType(param.getType());
 
             params.add(new NativeFunctionSignature.NativeParam(cppType, param.getName()));
@@ -52,7 +53,7 @@ public class PrebuiltLibraryLinker {
 
         NativeName annotationNativeName = method.getAnnotation(NativeName.class);
         String nativeName = (annotationNativeName != null) ?
-                annotationNativeName.name() :
+                annotationNativeName.value() :
                 method.getName();
 
         return new NativeFunctionSignature(nativeName, returnType, params, "<prebuilt>");

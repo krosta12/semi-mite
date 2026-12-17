@@ -3,10 +3,9 @@ package io.github.krosta12.semimite.core;
 import io.github.krosta12.semimite.linker.ManagedLibrary;
 import io.github.krosta12.semimite.memory.MiteArray;
 
-import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
@@ -16,9 +15,9 @@ import java.util.concurrent.CopyOnWriteArrayList;
  */
 public class MiteContext implements AutoCloseable {
 
-    private final Map<Class<?>, Object> instances = new HashMap<>();
+    private final Map<Class<?>, Object> instances = new ConcurrentHashMap<>();
     private final List<ManagedLibrary> libraries = new CopyOnWriteArrayList<>();
-    private final List<MiteArray<?>> arrays = new ArrayList<>();
+    private final List<MiteArray<?>> arrays = new CopyOnWriteArrayList<>();
     private MiteBootstrap bootstrap;
     private volatile boolean closed = false;
 
@@ -73,11 +72,15 @@ public class MiteContext implements AutoCloseable {
     }
 
     /**
-     * Registers a managed native library so it is retired when this context is closed.
-     *
-     * @param library the managed library
+     * Registers a library. If the context is already closed (e.g. a hot-reload
+     * rebuild finished after {@link #close()}), the library is retired at once
+     * so its native arena is not leaked.
      */
-    void addLibrary(ManagedLibrary library) {
+    synchronized void addLibrary(ManagedLibrary library) {
+        if (closed) {
+            library.retire();
+            return;
+        }
         libraries.add(library);
     }
 
@@ -97,8 +100,10 @@ public class MiteContext implements AutoCloseable {
      */
     @Override
     public void close() {
-        if (closed) return;
-        closed = true;
+        synchronized (this) {
+            if (closed) return;
+            closed = true;
+        }
         if (bootstrap != null) {
             try {
                 bootstrap.close();

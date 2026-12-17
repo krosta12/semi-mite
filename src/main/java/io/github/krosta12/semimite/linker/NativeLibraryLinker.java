@@ -51,19 +51,27 @@ public class NativeLibraryLinker {
      */
     public LinkedLibrary link(Path libraryPath, List<NativeFunctionSignature> signatures) {
         Arena arena = Arena.ofShared();
-        SymbolLookup lookup = SymbolLookup.libraryLookup(libraryPath, arena);
-        Linker linker = Linker.nativeLinker();
+        try {
+            SymbolLookup lookup = SymbolLookup.libraryLookup(libraryPath, arena);
+            Linker linker = Linker.nativeLinker();
 
-        Map<String, MethodHandle> handles = new HashMap<>();
-        for (NativeFunctionSignature signature : signatures) {
-            var symbol = lookup.find(signature.name())
-                    .orElseThrow(() -> new IllegalStateException(
-                            "Symbol not found in native library: " + signature.name()));
-            FunctionDescriptor descriptor = descriptorBuilder.build(signature);
-            MethodHandle handle = linker.downcallHandle(symbol, descriptor);
-            handles.put(signature.name(), handle);
+            Map<String, MethodHandle> handles = new HashMap<>();
+            for (NativeFunctionSignature signature : signatures) {
+                var symbol = lookup.find(signature.name())
+                        .orElseThrow(() -> new IllegalStateException(
+                                "Symbol not found in native library: " + signature.name()));
+                FunctionDescriptor descriptor = descriptorBuilder.build(signature);
+                MethodHandle handle = linker.downcallHandle(symbol, descriptor);
+                handles.put(signature.name(), handle);
+            }
+            return new LinkedLibrary(handles, arena);
+        } catch (RuntimeException | Error failure) {
+            try {
+                arena.close();
+            } catch (Exception ignored) {
+            }
+            throw failure;
         }
-        return new LinkedLibrary(handles, arena);
     }
 
 }

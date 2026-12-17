@@ -13,7 +13,8 @@ import java.lang.annotation.Target;
  * <p>By default the Java method name is used verbatim as the export name. When
  * the library exports a different name - a decorated C name like
  * {@code _MessageBoxA@16}, a name that is not a valid Java identifier, or a
- * legacy symbol - declare it here:
+ * legacy symbol - declare it here:</p>
+ *
  * <pre>{@code
  * @MiteClient
  * interface User32 {
@@ -24,7 +25,7 @@ import java.lang.annotation.Target;
  *
  * <p>Only the symbol lookup is affected; the Java method name still identifies
  * the proxy method. Use with {@code Mite.use(...)} - when {@code Mite.scan(...)}
- * compiles sources, the {@code extern "C"} block already pins the export name.
+ * compiles sources, the {@code extern "C"} block already pins the export name.</p>
  */
 @Documented
 @Target(ElementType.METHOD)
@@ -36,5 +37,5 @@ public @interface NativeName {
      *
      * @return the native symbol name
      */
-    String name();
+    String value();
 }

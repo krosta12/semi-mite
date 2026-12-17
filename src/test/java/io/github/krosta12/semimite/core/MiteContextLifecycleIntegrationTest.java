@@ -36,6 +36,20 @@ class MiteContextLifecycleIntegrationTest {
     }
 
     /**
+     * A hot-reload rebuild can finish after the context was closed; such a library must not leak.
+     */
+    @Test
+    void libraryAddedAfterCloseIsRetiredImmediately() {
+        MiteContext ctx = new MiteContext();
+        ctx.close();
+
+        ManagedLibrary late = newManagedLibrary();
+        ctx.addLibrary(late);
+
+        assertFalse(late.acquire(), "library added after close must be retired");
+    }
+
+    /**
      * Each tracked MiteArray must be cloused after closing the context
      */
     @Test

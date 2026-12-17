@@ -1,6 +1,8 @@
 package io.github.krosta12.semimite.linker;
 
+import io.github.krosta12.semimite.annotation.CType;
 import io.github.krosta12.semimite.annotation.MiteStruct;
+import io.github.krosta12.semimite.annotation.NativeName;
 
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
@@ -14,9 +16,12 @@ import java.util.function.Supplier;
 
 /**
  * Creates dynamic proxies ({@link Proxy}) for {@code @MiteClient} interfaces.
- * Each proxy method invocation marshals its arguments into native memory,
- * invokes the corresponding native function via a {@link MethodHandle}, and
- * unmarshals the result back into a Java object.
+ * Each proxy method invocation acquires the current library, marshals its
+ * arguments, invokes the corresponding native {@link MethodHandle}, runs
+ * copy-back tasks, unmarshals the result, and releases the library.
+ *
+ * <p>This class owns the call lifecycle and dispatch. Type conversion and
+ * memory layout are delegated to {@link NativeMarshaller}.</p>
  */
 public class MiteClientProxyFactory {
 
@@ -84,15 +89,12 @@ public class MiteClientProxyFactory {
                 return InvocationHandler.invokeDefault(proxy, method, args);
             }
 
-            ManagedLibrary library = librarySupplier.get();
-            if (!library.acquire()) {
-                throw new IllegalStateException(
-                        "Native library is being reloaded, retry call: " + method.getName());
-            }
+            String nativeName = nativeName(method);
+            ManagedLibrary library = acquireCurrent(librarySupplier, nativeName);
             try {
-                MethodHandle handle = library.handles().get(method.getName());
+                MethodHandle handle = library.handles().get(nativeName);
                 if (handle == null) {
-                    throw new UnsupportedOperationException("No native binding for: " + method.getName());
+                    throw new UnsupportedOperationException("No native binding for: " + nativeName);
                 }
 
                 Object[] rawArgs = args == null ? new Object[0] : args;
@@ -113,7 +115,7 @@ public class MiteClientProxyFactory {
                     try {
                         result = handle.invokeWithArguments(nativeArgs);
                     } catch (Throwable t) {
-                        throw new IllegalStateException("Native call failed: " + method.getName(), t);
+                        throw new IllegalStateException("Native call failed: " + nativeName, t);
                     }
 
                     for (Runnable task : copyBackTasks) {
@@ -134,8 +136,33 @@ public class MiteClientProxyFactory {
         );
     }
 
+    /**
+     * The symbol looked up in the native library: {@code @NativeName} or the Java method name.
+     */
+    /**
+     * Acquires the current library. A reload may retire the library between
+     * {@code get()} and {@code acquire()}; in that case the newly installed one
+     * is fetched instead of failing the call.
+     */
+    private static ManagedLibrary acquireCurrent(Supplier<ManagedLibrary> supplier, String nativeName) {
+        for (int attempt = 0; attempt < 3; attempt++) {
+            ManagedLibrary library = supplier.get();
+            if (library.acquire()) {
+                return library;
+            }
+            Thread.onSpinWait();
+        }
+        throw new IllegalStateException("Native library is being reloaded, retry call: " + nativeName);
+    }
 
-    /** Rejects methods with types that can never be marshalled, before the first call. */
+    private static String nativeName(Method method) {
+        NativeName annotation = method.getAnnotation(NativeName.class);
+        return annotation != null ? annotation.value() : method.getName();
+    }
+
+    /**
+     * Rejects methods with types that can never be marshalled, before the first call.
+     */
     private static void validateSignature(Class<?> clientInterface) {
         for (Method method : clientInterface.getMethods()) {
             if (method.isDefault() || Modifier.isStatic(method.getModifiers()) || method.isSynthetic()) {
@@ -163,8 +190,8 @@ public class MiteClientProxyFactory {
     }
 
     /**
-     * Derives a C++ type hint for each argument based on the Java method's
-     * parameter types (used to decide how to marshal each argument).
+     * Derives a C++ type hint for each argument. An explicit {@code @CType}
+     * wins; otherwise the Java parameter type is mapped heuristically.
      *
      * @param method the invoked interface method
      * @param args   the actual call arguments
@@ -174,10 +201,16 @@ public class MiteClientProxyFactory {
         String[] types = new String[args.length];
         Class<?>[] paramTypes = method.getParameterTypes();
         for (int i = 0; i < args.length; i++) {
+            CType cType = method.getParameters()[i].getAnnotation(CType.class);
+            if (cType != null) {
+                types[i] = cType.value();
+                continue;
+            }
+
             Class<?> pt = paramTypes[i];
             if (pt == String.class) {
                 types[i] = "const char*";
-            } else if (pt.isArray() || java.util.Collection.class.isAssignableFrom(pt)) {
+            } else if (pt.isArray() || Collection.class.isAssignableFrom(pt)) {
                 types[i] = "ptr*";
             } else if (args[i] != null && args[i].getClass().isAnnotationPresent(MiteStruct.class)) {
                 types[i] = args[i].getClass().getSimpleName() + "*";

@@ -81,7 +81,11 @@ public class NativeMarshaller {
         if (arg instanceof MiteArray<?> ma) {
             return ma.segment();
         }
-        if ("const char*".equals(cppType) || "std::string".equals(cppType)) {
+        if (arg instanceof MemorySegment segment) {
+            return segment;
+        }
+        if (("const char*".equals(cppType) || "std::string".equals(cppType))
+                && (arg == null || arg instanceof String)) {
             return arg == null ? MemorySegment.NULL : arena.allocateFrom((String) arg);
         }
         if (arg instanceof String) {

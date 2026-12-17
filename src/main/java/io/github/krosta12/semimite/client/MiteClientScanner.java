@@ -109,12 +109,16 @@ public class MiteClientScanner {
      */
     private void scanJar(URL resource, String path, List<Class<?>> result) throws IOException {
         JarURLConnection connection = (JarURLConnection) resource.openConnection();
+        // Do not share (and then close) the JVM-wide cached JarFile: that would break other users of the jar.
+        connection.setUseCaches(false);
         try (JarFile jarFile = connection.getJarFile()) {
+            // trailing slash: "org/example" must not match "org/example2/..."
+            String prefix = path.endsWith("/") ? path : path + "/";
             Enumeration<JarEntry> entries = jarFile.entries();
             while (entries.hasMoreElements()) {
                 JarEntry entry = entries.nextElement();
                 String name = entry.getName();
-                if (name.startsWith(path) && name.endsWith(".class")) {
+                if (name.startsWith(prefix) && name.endsWith(".class")) {
                     String className = name.substring(0, name.length() - 6).replace('/', '.');
                     loadClass(className, result);
                 }

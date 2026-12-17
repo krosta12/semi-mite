@@ -41,6 +41,14 @@ public class LanguagesTypeMapper {
         put(ValueLayout.JAVA_LONG, "long long", "long long int", "signed long long", "unsigned long long", "unsigned long long int", "int64_t", "uint64_t");
 
         put(sizeLayout, "size_t", "ssize_t", "ptrdiff_t", "intptr_t", "uintptr_t");
+
+
+        // UNCOMMON ONES
+        put(ValueLayout.JAVA_BYTE, "BYTE");
+        put(ValueLayout.JAVA_SHORT, "WORD");
+        put(ValueLayout.JAVA_INT, "BOOL", "DWORD", "UINT", "HRESULT");
+        put(ValueLayout.ADDRESS, "HANDLE", "LPVOID", "LPCSTR");
+        put(sizeLayout, "SIZE_T", "DWORD_PTR");
     }
 
     private static void put(MemoryLayout layout, String... names) {

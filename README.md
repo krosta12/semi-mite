@@ -87,7 +87,7 @@ When a pre-built library is supplied with `Mite.use(...)`, the compile step is s
 
 At the FFM level, every native call only ever deals with primitives and pointers (`ADDRESS`) - semi-mite's marshalling layer sits on top of that and handles the following on your behalf:
 
-- **Primitives** - `char`, `short`, `int`, `long`, `long long`, `float`, `double`, `bool`, and their `unsigned` variants, mapped to the correct Java type and byte layout automatically. `long` is mapped according to the actual platform ABI (4 bytes on Windows/MSVC, 8 bytes on Linux/macOS with GCC/Clang), so the same Java code behaves correctly on every OS. Unsigned values are delivered in the signed carrier of the same width (`int` for `uint32_t`, `byte` for `uint8_t`); read them with `Integer.toUnsignedLong` / `Byte.toUnsignedInt`, because widening the carrier would change the ABI.
+- **Primitives** - `char`, `short`, `int`, `long`, `long long`, `float`, `double`, `bool`, and their `unsigned` variants, mapped to the correct Java type and byte layout automatically. `long` is mapped according to the actual platform ABI (4 bytes on Windows/MSVC, 8 bytes on Linux/macOS with GCC/Clang). Because Java `long` is always 8 bytes, a C `long` on Windows must be declared as Java `int` (or use `@CType("long")` with a matching Java carrier); for portable 8-byte integers use C `long long` with Java `long`. Unsigned values are delivered in the signed carrier of the same width (`int` for `uint32_t`, `byte` for `uint8_t`); read them with `Integer.toUnsignedLong` / `Byte.toUnsignedInt`, because widening the carrier would change the ABI.
 - **Strings** - plain `char*`.
 - **Off-heap arrays** - via `MiteArray<T>` (`memory` package), a small `AutoCloseable` wrapper around a native memory segment. Supports `int`, `float`, `double`, `long`, `byte`, and immutable arrays of `String`. Pass `myArray.segment()` into a native call, or read/write elements with `get`/`set`. Always close it (or use try-with-resources) to free the native memory.
 - **Structs and object graphs** - via `@MiteStruct` on a Java class. This is more than flat structs: the marshaller supports nested structures, collections of structs, and **cyclic references** (e.g. graphs and trees with back-pointers) - it tracks already-marshalled objects by identity so a cycle doesn't recurse forever or get duplicated, and correctly reconstructs the same shared/cyclic shape on the way back from native code to Java.
@@ -217,6 +217,35 @@ The trade-off is that nothing checks the interface against the library at build 
 
 `Mite.use(...)` returns the same `MiteBuilder`: `withPointerSize(int)` still applies, compiler-related options are ignored, and hot reload is unavailable because there is nothing to rebuild.
 
+### Explicit native types and symbol names
+
+Two annotations cover cases where the default mapping is not enough:
+
+- **`@CType("...")`** overrides the C/C++ type that would be inferred from the Java type. It changes the native descriptor; it does **not** convert values. The Java carrier must already match the resulting layout.
+- **`@NativeName("...")`** overrides the exported symbol looked up in the library, without renaming the Java method.
+
+```java
+@MiteClient
+interface Win32Client {
+
+    @NativeName("renamed_long_add")
+    @CType("long")
+    int add(@CType("long") int a, @CType("long") int b);   // Windows C long = Java int
+}
+```
+
+```java
+@MiteClient
+interface SizeClient {
+    @CType("size_t")
+    long length(@CType("size_t") long value);              // 64-bit size_t = Java long
+}
+```
+
+`@CType` on a method describes its **return** type; put it on each parameter for the parameter types. Because there is no implicit value conversion, a C `long` on Windows must use Java `int` (4 bytes), while a portable 8-byte integer should use C `long long` with Java `long`. Pointer types such as `HANDLE` should use Java `MemorySegment`; `BOOL` is a 4-byte C int, not Java `boolean`.
+
+In `Mite.use(...)` the annotation defines the native descriptor; in `Mite.scan(...)` the `.cpp` source still defines the descriptor, so the annotation must agree with the source. Only types the FFM linker can marshal are accepted; `long double`, `__int128`, and SIMD vectors need a C++ shim. Unsupported type names fail at link time.
+
 ## Configuration
 
 `Mite.scan(basePackage)` returns a `MiteBuilder` that allows you to customise how the native runtime is started before calling `start()`.
@@ -248,7 +277,7 @@ MiteContext context = Mite.scan("com.example")
         .start();
 ```
 
-`MiteBuilder` is immutable from the user's perspective: every configuration method updates the internal compiler configuration and returns the same builder instance, allowing fluent method chaining.
+`MiteBuilder` is mutable: every configuration method updates the internal compiler configuration and returns the same builder instance, allowing fluent method chaining. Configure and `start()` one builder per context.
 
 ## Easy to implement
 
@@ -278,13 +307,17 @@ The test suite includes real integration tests that compile an actual `.cpp` fil
 
 | Package      | Role                                                                |
 | ------------ | ------------------------------------------------------------------- |
-| `annotation` | `@MiteStruct` and `@MiteInline` - the native structure annotations   |
+| `annotation` | `@MiteStruct`, `@MiteInline`, `@CType`, `@NativeName`               |
 | `client`     | `@MiteClient` and the scanner that discovers the interfaces          |
 | `parser`     | Parses `.cpp` files, finds functions marked `// @mite`               |
 | `compiler`   | Locates and invokes `g++`/`clang++`, with hash-based build caching   |
 | `linker`     | Links compiled or pre-built libraries, maps types, marshals, proxies |
 | `core`       | Orchestrates the whole lifecycle (startup, hot reload, shutdown)     |
 | `memory`     | `MiteArray<T>`, a convenience wrapper for off-heap memory            |
+
+The optional `bindgen/` Gradle module is a build-time C header to Java
+annotation generator; it is not part of the runtime artifact. See
+[`bindgen/README.md`](bindgen/README.md).
 
 ## Requirements
 
@@ -304,6 +337,9 @@ The test suite includes real integration tests that compile an actual `.cpp` fil
 - With `Mite.use(...)` the native signatures are inferred from the Java interfaces, so a mismatch is not caught until the call, and hot reload is unavailable
 - The build cache hashes `.cpp` source files directly, but not headers they transitively `#include` - see [Compilation and caching](#compilation-and-caching)
 - The public API (`MiteBuilder`, `CompilerConfig`, etc.) is still in devel and may change between releases
+- Native functions are looked up by name: two Java methods (or two interfaces) that map to the same native name share one binding, so overloads are not supported - give each a distinct name or use `@NativeName`
+- Each call marshals through reflection and `MethodHandle.invokeWithArguments`; this is fine for coarse-grained calls but not tuned for millions of tiny calls per second
+- The compile cache directory is never cleaned: old `mite-native-*` libraries from hot reloads stay until you delete the directory
 - Java `char` and `char[]` have no C++ equivalent (2-byte chars) and are rejected; use `byte[]` for `char*`, `String` for `const char*`, or `short[]` for `wchar_t*`/`uint16_t*`
 - `String` fields are read back after the call: an in-place overwrite is read from the exact buffer the framework allocated (no length cap, so long strings survive), and a pointer replaced by native code is followed and read with a 64 KiB cap. A field that was `null` on the way in is read back too, so a structure handed over empty and filled in C++ works as an out-parameter. `String` fields of a structure returned by native code are filled the same way
 - Pointer fields written by native code are followed: if C++ stores a newly allocated child object into a structure field, that object is unmarshalled into a Java object during copy-back. The framework cannot validate a foreign address, so if native code stores a dangling or uninitialised pointer the JVM will crash
